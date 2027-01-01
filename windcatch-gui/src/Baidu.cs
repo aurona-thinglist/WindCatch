@@ -60,6 +60,8 @@ namespace WindCatch
         private const string BaiduPassportBase = "https://passport.baidu.com";
         private const string BaiduPanUserAgent = "pan.baidu.com";
         private const string BaiduBrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+        private static readonly object BaiduQrCookieLock = new object();
+        private static CookieContainer baiduQrCookies;
 
         private static readonly Regex BaiduShareRegex = new Regex(
             @"https?://(?:pan|yun)\.baidu\.com/(?:s/[A-Za-z0-9_\-]+|share/init\?surl=[A-Za-z0-9_\-]+)",
@@ -600,7 +602,7 @@ namespace WindCatch
                 if (path.Length > 1) path = path.TrimEnd('/');
                 if (path == "/") throw new InvalidOperationException("不能删除网盘根目录。");
                 string bdstoken = GetBdstoken(bduss, stoken);
-                if (string.IsNullOrEmpty(bdstoken)) throw new InvalidOperationException("无法获取百度网盘 bdstoken，登录状态可能已失效。");
+                if (string.IsNullOrEmpty(bdstoken)) throw new InvalidOperationException("无法获取百度网盘写权限（bdstoken）；请在设置里重新扫码登录。");
                 string decoded = path;
                 try { decoded = Uri.UnescapeDataString(path); } catch { }
                 string[] candidates = decoded != path ? new[] { path, decoded } : new[] { path };
@@ -641,12 +643,64 @@ namespace WindCatch
             }
         }
 
+        private static CookieContainer GetBaiduQrCookies()
+        {
+            lock (BaiduQrCookieLock)
+            {
+                if (baiduQrCookies == null) baiduQrCookies = new CookieContainer();
+                return baiduQrCookies;
+            }
+        }
+
+        private static void ResetBaiduQrCookies(CookieContainer cookies)
+        {
+            lock (BaiduQrCookieLock) { baiduQrCookies = cookies; }
+        }
+
+        private static List<string> GetBaiduCookieValues(CookieContainer cookies, string name)
+        {
+            var ordered = new List<KeyValuePair<int, string>>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            if (cookies != null)
+            {
+                string[] urls = { "https://pan.baidu.com/", "https://passport.baidu.com/", "https://www.baidu.com/" };
+                foreach (string url in urls)
+                {
+                    CookieCollection found;
+                    try { found = cookies.GetCookies(new Uri(url)); } catch { continue; }
+                    foreach (Cookie cookie in found)
+                    {
+                        if (!string.Equals(cookie.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (string.IsNullOrEmpty(cookie.Value) || !seen.Add(cookie.Value)) continue;
+                        string domain = (cookie.Domain ?? "").ToLowerInvariant();
+                        int score = 3;
+                        if (domain == "pan.baidu.com" || domain.EndsWith(".pan.baidu.com")) score = 0;
+                        else if (domain == "baidu.com" || domain == ".baidu.com") score = 1;
+                        else if (domain == "passport.baidu.com" || domain.EndsWith(".passport.baidu.com")) score = 2;
+                        ordered.Add(new KeyValuePair<int, string>(score, cookie.Value));
+                    }
+                }
+            }
+            ordered.Sort(delegate(KeyValuePair<int, string> a, KeyValuePair<int, string> b) { return a.Key.CompareTo(b.Key); });
+            var values = new List<string>();
+            foreach (KeyValuePair<int, string> item in ordered) values.Add(item.Value);
+            return values;
+        }
+
+        private static void AddUnique(List<string> values, string value)
+        {
+            if (string.IsNullOrEmpty(value)) return;
+            if (!values.Contains(value)) values.Add(value);
+        }
+
         public static BaiduQrCodeInfo RequestBaiduQrLogin()
         {
             var info = new BaiduQrCodeInfo();
             try
             {
-                string body = HttpRequestText(BaiduPassportBase + "/v2/api/getqrcode?lp=pc&tpl=netdisk", "GET", null, null, null, BaiduBrowserUserAgent, "https://pan.baidu.com/", 30000);
+                CookieContainer cookies = new CookieContainer();
+                ResetBaiduQrCookies(cookies);
+                string body = HttpRequestText(BaiduPassportBase + "/v2/api/getqrcode?lp=pc&tpl=netdisk", "GET", null, null, null, BaiduBrowserUserAgent, "https://pan.baidu.com/", 30000, cookies);
                 Dictionary<string, object> dict = JsonDictLoose(body);
                 if (dict == null) throw new InvalidOperationException("百度登录服务返回了无法识别的内容。");
                 int errno = BInt(dict, "errno", -1);
@@ -705,7 +759,7 @@ namespace WindCatch
                 long ms = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
                 string url = BaiduPassportBase + "/channel/unicast?channel_id=" + Uri.EscapeDataString(sign)
                     + "&callback=mygo&tpl=netdisk&apiver=v3&tt=" + ms.ToString(CultureInfo.InvariantCulture);
-                string body = HttpRequestText(url, "GET", null, null, null, BaiduBrowserUserAgent, "https://pan.baidu.com/", 30000);
+                string body = HttpRequestText(url, "GET", null, null, null, BaiduBrowserUserAgent, "https://pan.baidu.com/", 30000, GetBaiduQrCookies());
                 Dictionary<string, object> dict = JsonDictLoose(body);
                 if (dict == null || BInt(dict, "errno", -1) != 0) return result;
                 object channelObj;
@@ -735,9 +789,10 @@ namespace WindCatch
             var result = new BaiduLoginResult();
             try
             {
+                CookieContainer cookies = GetBaiduQrCookies();
                 string url = BaiduPassportBase + "/v3/login/main/qrbdusslogin?bduss=" + Uri.EscapeDataString(token)
                     + "&u=" + Uri.EscapeDataString("https://pan.baidu.com/disk/home");
-                string body = HttpRequestText(url, "GET", null, null, null, BaiduBrowserUserAgent, "https://pan.baidu.com/", 60000);
+                string body = HttpRequestText(url, "GET", null, null, null, BaiduBrowserUserAgent, "https://pan.baidu.com/", 60000, cookies);
                 Dictionary<string, object> dict = JsonDictLoose(body);
                 string bduss = null;
                 string stoken = null;
@@ -800,8 +855,59 @@ namespace WindCatch
                     result.Error = "登录完成，但没有获取到百度网盘 STOKEN，请重试。";
                     return result;
                 }
-                result.Bduss = bduss;
-                result.Stoken = stoken;
+                // The drive's STOKEN is issued for the pan.baidu.com session when the
+                // drive page is visited. The passport-domain STOKEN can read some APIs
+                // (list/filemetas) but gettemplatevariable in /api/gettemplatevariable
+                // returns errno -6, so prefer the cookie set by the pan session.
+                try
+                {
+                    HttpRequestText(BaiduPanBase + "/disk/home", "GET", null, null, null, BaiduBrowserUserAgent, "https://pan.baidu.com/", 30000, cookies);
+                }
+                catch { }
+                List<string> bdussValues = GetBaiduCookieValues(cookies, "BDUSS");
+                List<string> stokenValues = GetBaiduCookieValues(cookies, "STOKEN");
+                AddUnique(bdussValues, bduss);
+                AddUnique(stokenValues, stoken);
+                string chosenBduss = null;
+                string chosenStoken = null;
+                bool writeReady = false;
+                foreach (string candidateBduss in bdussValues)
+                {
+                    if (string.IsNullOrEmpty(candidateBduss)) continue;
+                    foreach (string candidateStoken in stokenValues)
+                    {
+                        if (string.IsNullOrEmpty(candidateStoken)) continue;
+                        try
+                        {
+                            if (!string.IsNullOrEmpty(GetBdstoken(candidateBduss, candidateStoken)))
+                            {
+                                chosenBduss = candidateBduss;
+                                chosenStoken = candidateStoken;
+                                writeReady = true;
+                                break;
+                            }
+                        }
+                        catch { }
+                    }
+                    if (writeReady) break;
+                }
+                if (!writeReady)
+                {
+                    if (bdussValues.Count > 0) chosenBduss = bdussValues[0];
+                    if (stokenValues.Count > 0) chosenStoken = stokenValues[0];
+                    if (string.IsNullOrEmpty(chosenBduss))
+                    {
+                        result.Error = string.IsNullOrEmpty(message) ? "百度登录未完成，请重试。" : message;
+                        return result;
+                    }
+                    if (string.IsNullOrEmpty(chosenStoken))
+                    {
+                        result.Error = "登录完成，但没有获取到百度网盘 STOKEN，请重试。";
+                        return result;
+                    }
+                }
+                result.Bduss = chosenBduss;
+                result.Stoken = chosenStoken;
             }
             catch (Exception ex)
             {
@@ -1046,7 +1152,7 @@ namespace WindCatch
                 BaiduPanUserAgent, "https://pan.baidu.com/", 30000);
         }
 
-        private static string HttpRequestText(string url, string method, string body, string contentType, string cookie, string userAgent, string referer, int timeoutMs)
+        private static string HttpRequestText(string url, string method, string body, string contentType, string cookie, string userAgent, string referer, int timeoutMs, CookieContainer cookies = null)
         {
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
             request.Method = method;
@@ -1056,7 +1162,8 @@ namespace WindCatch
             request.Accept = "application/json, text/plain, */*";
             request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
             if (!string.IsNullOrEmpty(referer)) request.Referer = referer;
-            if (!string.IsNullOrEmpty(cookie)) request.Headers[HttpRequestHeader.Cookie] = cookie;
+            if (cookies != null) request.CookieContainer = cookies;
+            else if (!string.IsNullOrEmpty(cookie)) request.Headers[HttpRequestHeader.Cookie] = cookie;
             if (!string.IsNullOrEmpty(contentType)) request.ContentType = contentType;
             try { request.ServicePoint.Expect100Continue = false; } catch { }
             if (string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase))
