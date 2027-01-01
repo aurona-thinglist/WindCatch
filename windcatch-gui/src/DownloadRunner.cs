@@ -26,6 +26,7 @@ namespace WindCatch
         public string FallbackCurlArguments;
         public bool IsBaidu;
         public bool IsBaiduFolder;
+        public bool IsBaiduBatch;
         public string LocalFolder;
         public List<BaiduFolderItem> BaiduFolderItems;
         public string BaiduBduss;

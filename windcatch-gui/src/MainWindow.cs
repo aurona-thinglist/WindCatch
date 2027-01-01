@@ -37,7 +37,7 @@ namespace WindCatch
         private readonly SolidColorBrush ErrorBrush;
         private bool darkMode;
 
-        private const string AppVersion = "1.6.5";
+        private const string AppVersion = "1.6.6";
         private static readonly Regex SpeedRegex = new Regex(@"(?i)(\d+(?:\.\d+)?)\s*(TiB|TB|GiB|GB|MiB|MB|KiB|KB|B|T|G|M|K)\s*/\s*s", RegexOptions.Compiled);
 
         [DllImport("dwmapi.dll")]
@@ -180,7 +180,7 @@ namespace WindCatch
             public TaskStage Stage;
             public bool ResolveCancelled;
             public bool Cancelling;
-            public string BaiduTargetPath;
+            public List<string> BaiduTargetPaths;
             public string BaiduBduss;
             public string BaiduStoken;
             public bool BaiduCleanup;
@@ -1589,15 +1589,26 @@ namespace WindCatch
             if (result == null || !string.IsNullOrEmpty(result.Error))
             {
                 string message = result != null && !string.IsNullOrEmpty(result.Error) ? result.Error : "百度网盘处理失败。";
-                if (result != null && !string.IsNullOrEmpty(result.TargetPath))
+                if (result != null && result.TargetPaths != null && result.TargetPaths.Count > 0)
                 {
-                    AppendTaskLog(task, "已转存到你的百度网盘：" + result.TargetPath);
-                    string target = result.TargetPath.Replace('\\', '/');
-                    int slash = target.LastIndexOf('/');
-                    if (slash >= 0 && slash < target.Length - 1)
+                    foreach (string targetPath in result.TargetPaths)
                     {
-                        task.Title = target.Substring(slash + 1);
+                        AppendTaskLog(task, "已转存到你的百度网盘：" + targetPath);
+                    }
+                    if (result.TargetPaths.Count > 1)
+                    {
+                        task.Title = "百度网盘 · " + result.TargetPaths.Count + " 个文件";
                         task.TitleText.Text = task.Title;
+                    }
+                    else
+                    {
+                        string target = result.TargetPaths[0].Replace('\\', '/');
+                        int slash = target.LastIndexOf('/');
+                        if (slash >= 0 && slash < target.Length - 1)
+                        {
+                            task.Title = target.Substring(slash + 1);
+                            task.TitleText.Text = task.Title;
+                        }
                     }
                     FinishTask(task, "下载失败", null, message, false, false, "百度网盘：");
                 }
@@ -1607,8 +1618,14 @@ namespace WindCatch
                 }
                 return;
             }
-            if (!string.IsNullOrEmpty(result.TargetPath)) AppendTaskLog(task, "已转存到你的百度网盘：" + result.TargetPath);
-            task.BaiduTargetPath = result.TargetPath;
+            if (result.TargetPaths != null)
+            {
+                foreach (string targetPath in result.TargetPaths)
+                {
+                    AppendTaskLog(task, "已转存到你的百度网盘：" + targetPath);
+                }
+                task.BaiduTargetPaths = new List<string>(result.TargetPaths);
+            }
             task.BaiduBduss = bduss;
             task.BaiduStoken = stoken;
             task.BaiduCleanup = baiduDeleteAfterDownload;
@@ -1658,7 +1675,7 @@ namespace WindCatch
             task.StatusText.Foreground = MutedBrush;
             if (plan.CustomCurl)
             {
-                task.StatusText.Text = plan.IsBaiduFolder ? "正在下载文件夹…" : (plan.IsImagePost ? "正在下载图片…" : "正在下载…");
+                task.StatusText.Text = plan.IsBaiduFolder ? (plan.IsBaiduBatch ? "正在下载多个文件…" : "正在下载文件夹…") : (plan.IsImagePost ? "正在下载图片…" : "正在下载…");
                 if (!string.IsNullOrEmpty(plan.DisplayTitle))
                 {
                     task.Title = plan.DisplayTitle;
@@ -1781,8 +1798,16 @@ namespace WindCatch
                             try { if (File.Exists(folderItem.OutputPath)) folderSize += new FileInfo(folderItem.OutputPath).Length; } catch { }
                         }
                     }
-                    task.Subtitle = "百度网盘 · 文件夹 · " + task.Plan.BaiduFolderItems.Count + " 个文件"
-                        + (folderSize > 0 ? " · " + FormatSize(folderSize) : "");
+                    if (task.Plan.IsBaiduBatch)
+                    {
+                        task.Subtitle = "百度网盘 · " + task.Plan.BaiduFolderItems.Count + " 个文件"
+                            + (folderSize > 0 ? " · " + FormatSize(folderSize) : "");
+                    }
+                    else
+                    {
+                        task.Subtitle = "百度网盘 · 文件夹 · " + task.Plan.BaiduFolderItems.Count + " 个文件"
+                            + (folderSize > 0 ? " · " + FormatSize(folderSize) : "");
+                    }
                     if (task.TitleText != null) task.TitleText.Text = task.Title;
                     if (task.SubtitleText != null) task.SubtitleText.Text = task.Subtitle;
                     task.StatusText.Text = "下载完成";
@@ -2101,7 +2126,7 @@ namespace WindCatch
             if (result.Success)
             {
                 if (task.Plan != null && task.Plan.IsBaidu && task.BaiduCleanup
-                    && !string.IsNullOrEmpty(task.BaiduTargetPath)
+                    && task.BaiduTargetPaths != null && task.BaiduTargetPaths.Count > 0
                     && !string.IsNullOrEmpty(task.BaiduBduss) && !string.IsNullOrEmpty(task.BaiduStoken))
                 {
                     StartBaiduCleanup(task, result);
@@ -2124,38 +2149,48 @@ namespace WindCatch
             task.StatusText.Text = "正在从网盘删除文件…";
             task.StatusText.Foreground = MutedBrush;
             if (task.SpeedText != null) task.SpeedText.Text = "";
-            AppendTaskLog(task, "正在从你的百度网盘删除：" + task.BaiduTargetPath);
-            string targetPath = task.BaiduTargetPath;
+            List<string> targetPaths = new List<string>(task.BaiduTargetPaths);
+            foreach (string targetPath in targetPaths)
+            {
+                AppendTaskLog(task, "正在从你的百度网盘删除：" + targetPath);
+            }
             string bduss = task.BaiduBduss;
             string stoken = task.BaiduStoken;
             Task.Factory.StartNew(delegate
             {
-                string deleteError = null;
-                bool deleted = false;
-                try { deleted = Engine.DeleteBaiduOwnFile(targetPath, bduss, stoken, out deleteError); }
-                catch (Exception ex) { deleteError = ex.Message; }
-                Action done = delegate { FinishBaiduCleanup(task, result, targetPath, deleted, deleteError); };
+                var deletedPaths = new List<string>();
+                var failures = new List<string>();
+                foreach (string targetPath in targetPaths)
+                {
+                    string deleteError = null;
+                    bool deleted = false;
+                    try { deleted = Engine.DeleteBaiduOwnFile(targetPath, bduss, stoken, out deleteError); }
+                    catch (Exception ex) { deleteError = ex.Message; }
+                    if (deleted) deletedPaths.Add(targetPath);
+                    else failures.Add(targetPath + "：" + (string.IsNullOrEmpty(deleteError) ? "未知错误" : deleteError));
+                }
+                Action done = delegate { FinishBaiduCleanup(task, result, deletedPaths, failures); };
                 try { Dispatcher.BeginInvoke(done); } catch { }
             });
         }
 
-        private void FinishBaiduCleanup(DownloadTask task, DownloadResult result, string targetPath, bool deleted, string error)
+        private void FinishBaiduCleanup(DownloadTask task, DownloadResult result, List<string> deletedPaths, List<string> failures)
         {
             if (task == null || task.Stage == TaskStage.Finished) return;
             if (!activeTasks.Contains(task)) return;
-            if (deleted)
+            foreach (string targetPath in deletedPaths)
             {
                 AppendTaskLog(task, "已从你的百度网盘删除：" + targetPath);
             }
-            else
+            foreach (string failure in failures)
             {
-                AppendTaskLog(task, "网盘文件删除失败：" + (string.IsNullOrEmpty(error) ? "未知错误" : error));
+                AppendTaskLog(task, "网盘文件删除失败：" + failure);
             }
             FinishTask(task, "下载完成", result.SavedPath, null, true, false, null);
-            if (!deleted)
+            if (failures.Count > 0)
             {
-                MessageBox.Show(this, "下载已完成，但自动删除网盘文件失败：\n" + (string.IsNullOrEmpty(error) ? "未知错误" : error)
-                    + "\n\n文件仍保留在你的百度网盘。", "捕风", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, "下载已完成，但自动删除网盘文件失败：\n" + string.Join("\n", failures.ToArray())
+                    + "\n\n这些文件仍保留在你的百度网盘。", "捕风", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
 

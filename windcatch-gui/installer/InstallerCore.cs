@@ -42,7 +42,7 @@ namespace WindCatchSetup
     public static class SetupCore
     {
         public const string DisplayName = "捕风 WindCatch";
-        public const string Version = "1.6.5";
+        public const string Version = "1.6.6";
         public const string Publisher = "极光";
         public const string AppExeName = "WindCatch.exe";
         public const string CoreExeName = "WindCatch-core.exe";
@@ -80,8 +80,16 @@ namespace WindCatchSetup
         {
             get
             {
-                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "Programs", "WindCatch");
+                string programFiles = Environment.GetEnvironmentVariable("ProgramW6432");
+                if (string.IsNullOrEmpty(programFiles))
+                {
+                    programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                }
+                if (string.IsNullOrEmpty(programFiles))
+                {
+                    programFiles = @"C:\Program Files";
+                }
+                return Path.Combine(programFiles, "WindCatch");
             }
         }
 
@@ -193,11 +201,8 @@ namespace WindCatchSetup
             {
                 return EnsureInstallFolder(Path.GetFullPath(requestedDir));
             }
-            string existing = GetInstalledLocation();
-            if (!string.IsNullOrEmpty(existing) && Directory.Exists(existing))
-            {
-                return existing;
-            }
+            // Program Files is now the default; do not silently keep a previous install
+            // under the per-user directory. The user can still type/browse another path.
             return DefaultInstallDir;
         }
 

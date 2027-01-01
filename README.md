@@ -19,9 +19,9 @@ Windows 视频下载器：Rust 内核 + WPF 界面。粘贴链接或整段分享
 
 ## 下载与安装
 
-- 安装包：见 [Releases](https://github.com/aurona-thinglist/WindCatch/releases/latest) 里的 `WindCatch-1.6.5-Setup.exe`。
-- 便携版：见同一 Releases 里的 `WindCatch-1.6.5-win64.zip`。
-- 安装包默认装到 `%LOCALAPPDATA%\Programs\WindCatch`，也可以改目录；不需要管理员权限。
+- 安装包：见 [Releases](https://github.com/aurona-thinglist/WindCatch/releases/latest) 里的 `WindCatch-1.6.6-Setup.exe`。
+- 安装包默认装到 `C:\Program Files\WindCatch`，也可以改目录；安装和卸载需要管理员权限（会弹 UAC）。
+- 当前只提供安装包，不再提供便携包。
 - 安装程序会在桌面和开始菜单创建「捕风 WindCatch」快捷方式，并在 Windows 设置 → 应用中登记卸载。
 - 安装包和程序目前未做代码签名；从浏览器或聊天软件下载后，Windows SmartScreen 可能提示一次。确认来源后选择「更多信息 → 仍要运行」，或者在文件属性里解除锁定。
 
@@ -39,7 +39,7 @@ Windows 视频下载器：Rust 内核 + WPF 界面。粘贴链接或整段分享
 - GUI：WPF，.NET Framework 4.8，无 XAML，界面由 C# 构建。
 - 内核：Rust，负责按类型调度 curl / FFmpeg / yt-dlp。
 - 抖音和百度：GUI 自身做分享页/接口解析与任务编排，再用 curl 下载。
-- 百度 Cookie 使用 DPAPI（CurrentUser）加密保存在 `%APPDATA%\WindCatch\settings.txt`；不会上传到本项目的服务器。安装包和便携包都不包含转换卡、Cookie 或登录状态。
+- 百度 Cookie 使用 DPAPI（CurrentUser）加密保存在 `%APPDATA%\WindCatch\settings.txt`；不会上传到本项目的服务器。安装包不包含转换卡、Cookie 或登录状态。
 - 转换卡服务地址在设置里填写，可接入任何兼容 `/api/convertUrl` 契约的服务。
 - **本软件仅供交流学习，请于下载后24h内删除。**
 
@@ -73,7 +73,7 @@ cd windcatch-core
 cargo build --release
 ```
 
-便携包还需要把生成的内核可执行文件改名为 `WindCatch-core.exe`，以及 `tools\curl.exe`、`tools\ffmpeg.exe`、`tools\yt-dlp.exe` 放到对应位置。安装器构建脚本会基于已有的便携 zip 打包安装器，因此压缩包不作为源码提交。
+安装器构建需要包含内核可执行文件和 `tools\curl.exe`、`tools\ffmpeg.exe`、`tools\yt-dlp.exe` 的底包；底包和压缩包不作为源码提交，也不作为发布物保留。
 
 ## 已知限制
 

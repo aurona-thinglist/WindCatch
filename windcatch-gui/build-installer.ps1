@@ -104,7 +104,7 @@ Copy-Item -LiteralPath (Join-Path $here 'app.manifest') -Destination (Join-Path 
 Copy-Item -LiteralPath (Join-Path $here 'CHANGELOG.txt') -Destination (Join-Path $staging 'changelog.txt') -Force
 
 $icon = Join-Path $staging 'assets\app.ico'
-$manifest = Join-Path $staging 'app.manifest'
+$manifest = Join-Path $staging 'installer\admin.manifest'
 $uninstaller = Join-Path $staging 'Uninstall.exe'
 $setupExe = Join-Path $staging 'WindCatch-Setup.exe'
 

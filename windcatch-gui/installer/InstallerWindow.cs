@@ -180,7 +180,7 @@ namespace WindCatchSetup
 
             locationPanel.Children.Add(new TextBlock
             {
-                Text = "默认装到当前用户目录；选择父目录会自动补上 WindCatch；会创建桌面和开始菜单快捷方式。",
+                Text = "默认装到 C:\\Program Files\\WindCatch（需要管理员权限）；选择父目录会自动补上 WindCatch；会创建桌面和开始菜单快捷方式。",
                 FontSize = 11,
                 Foreground = MutedBrush,
                 TextWrapping = TextWrapping.Wrap,

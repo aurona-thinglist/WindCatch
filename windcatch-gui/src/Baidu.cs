@@ -24,7 +24,9 @@ namespace WindCatch
         public string Dlink;
         public long Size;
         public string TargetPath;
+        public List<string> TargetPaths;
         public bool IsFolder;
+        public bool IsBatch;
         public string Bdstoken;
         public List<BaiduFolderItem> FolderItems;
         public string Error;
@@ -151,11 +153,20 @@ namespace WindCatch
                 if (card.Length == 0) throw new InvalidOperationException("未填写百度转换卡（⋯ → 设置… → 百度网盘）。");
                 if (string.IsNullOrEmpty(bduss) || string.IsNullOrEmpty(stoken)) throw new InvalidOperationException("未填写百度登录 Cookie（⋯ → 设置… → 百度网盘）。");
                 if (!HasBaiduConverterBase(converterBase)) throw new InvalidOperationException("未填写转换卡服务器地址（⋯ → 设置… → 百度网盘）。");
-                string targetPath = ConvertBaiduShare(text, card, converterBase);
-                result.TargetPath = targetPath;
+                string targetText = ConvertBaiduShare(text, card, converterBase);
+                result.TargetPath = targetText;
+                List<string> targetPaths = SplitBaiduTargetPaths(targetText);
+                result.TargetPaths = targetPaths;
+                if (targetPaths.Count == 0) throw new InvalidOperationException("转换服务没有返回网盘路径。");
                 string bdstoken = null;
                 try { bdstoken = GetBdstoken(bduss, stoken); } catch { }
                 result.Bdstoken = bdstoken;
+                if (targetPaths.Count > 1)
+                {
+                    ResolveBaiduTargetPaths(result, targetPaths, bduss, stoken, bdstoken);
+                    return result;
+                }
+                string targetPath = targetPaths[0];
                 Dictionary<string, object> targetInfo;
                 string targetInfoError;
                 if (TryGetBaiduTargetInfo(targetPath, bduss, stoken, bdstoken, out targetInfo, out targetInfoError)
@@ -192,9 +203,81 @@ namespace WindCatch
             return result;
         }
 
+        private static List<string> SplitBaiduTargetPaths(string targetText)
+        {
+            var paths = new List<string>();
+            if (string.IsNullOrEmpty(targetText)) return paths;
+            string[] parts = Regex.Split(targetText, @"(?i)<br\s*/?>|\r?\n|\r");
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string part in parts)
+            {
+                string path = NormalizeBaiduTargetPath(part);
+                if (path.Length == 0) continue;
+                if (seen.Add(path)) paths.Add(path);
+            }
+            return paths;
+        }
+
+        private static string NormalizeBaiduTargetPath(string value)
+        {
+            string path = (value ?? "").Trim().Replace('\\', '/');
+            if (path.Length == 0) return "";
+            if (!path.StartsWith("/")) path = "/" + path;
+            if (path.Length > 1) path = path.TrimEnd('/');
+            return path.Length == 1 ? "" : path;
+        }
+
+        private static void ResolveBaiduTargetPaths(BaiduResolveResult result, List<string> targetPaths, string bduss, string stoken, string bdstoken)
+        {
+            var items = new List<BaiduFolderItem>();
+            var seenRemote = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string targetPath in targetPaths)
+            {
+                Dictionary<string, object> info;
+                string infoError;
+                bool found = TryGetBaiduTargetInfo(targetPath, bduss, stoken, bdstoken, out info, out infoError);
+                if (found && BIsTrue(info, "isdir"))
+                {
+                    string folderName = BText(info, "server_filename");
+                    if (string.IsNullOrEmpty(folderName)) folderName = targetPath.Substring(targetPath.LastIndexOf('/') + 1);
+                    var folderItems = ListBaiduFolderItems(targetPath, bduss, stoken, bdstoken);
+                    foreach (BaiduFolderItem source in folderItems)
+                    {
+                        var item = new BaiduFolderItem();
+                        item.Name = source.Name;
+                        item.RemotePath = source.RemotePath;
+                        item.RelativePath = folderName + "/" + source.RelativePath;
+                        item.Size = source.Size;
+                        if (seenRemote.Add(item.RemotePath)) items.Add(item);
+                    }
+                    continue;
+                }
+                string name = found ? BText(info, "server_filename") : "";
+                if (string.IsNullOrEmpty(name)) name = targetPath.Substring(targetPath.LastIndexOf('/') + 1);
+                var fileItem = new BaiduFolderItem();
+                fileItem.Name = name;
+                fileItem.RemotePath = targetPath;
+                fileItem.RelativePath = name;
+                fileItem.Size = found ? BLong(info, "size", 0) : 0;
+                if (seenRemote.Add(fileItem.RemotePath)) items.Add(fileItem);
+            }
+            if (items.Count == 0) throw new InvalidOperationException("转换结果里没有可下载的文件。");
+            items.Sort(delegate(BaiduFolderItem a, BaiduFolderItem b)
+            {
+                return string.Compare(a.RelativePath, b.RelativePath, StringComparison.OrdinalIgnoreCase);
+            });
+            result.IsBatch = true;
+            result.FolderItems = items;
+            result.FileName = items.Count + " 个文件";
+            long totalSize = 0;
+            foreach (BaiduFolderItem item in items) totalSize += item.Size;
+            result.Size = totalSize;
+        }
+
         public static DownloadPlan CreateBaiduPlan(BaiduResolveResult resolved, string folder, string bduss, string stoken)
         {
             if (resolved == null) throw new InvalidOperationException("缺少百度下载信息。");
+            if (resolved.IsBatch) return CreateBaiduBatchPlan(resolved, folder, bduss, stoken);
             if (resolved.IsFolder) return CreateBaiduFolderPlan(resolved, folder, bduss, stoken);
             if (string.IsNullOrEmpty(resolved.Dlink)) throw new InvalidOperationException("缺少百度下载地址。");
             var plan = new DownloadPlan();
@@ -253,6 +336,46 @@ namespace WindCatch
                 string relative = SafeBaiduRelativePath(source.RelativePath);
                 if (relative.Length == 0) relative = SafeBaiduFileName(source.Name, "file");
                 string output = Path.Combine(localFolder, relative.Replace('/', Path.DirectorySeparatorChar));
+                item.OutputPath = UniqueLocalOutputPath(output, used);
+                items.Add(item);
+            }
+            plan.BaiduFolderItems = items;
+            return plan;
+        }
+
+        private static DownloadPlan CreateBaiduBatchPlan(BaiduResolveResult resolved, string folder, string bduss, string stoken)
+        {
+            if (resolved.FolderItems == null || resolved.FolderItems.Count == 0) throw new InvalidOperationException("转换结果里没有可下载的文件。");
+            var plan = new DownloadPlan();
+            plan.Url = BaiduPanBase + "/";
+            plan.Folder = folder;
+            plan.OutputPath = folder;
+            plan.IsBaidu = true;
+            plan.IsBaiduFolder = true;
+            plan.IsBaiduBatch = true;
+            plan.IsDirect = true;
+            plan.CustomCurl = true;
+            plan.MaxAttempts = 1;
+            plan.CustomCurlStdin = "cookie = \"BDUSS=" + bduss + "; STOKEN=" + stoken + "\"\n";
+            plan.BaiduBduss = bduss;
+            plan.BaiduStoken = stoken;
+            plan.BaiduBdstoken = resolved.Bdstoken;
+            plan.LocalFolder = folder;
+            plan.DisplayTitle = "百度网盘 · " + resolved.FolderItems.Count + " 个文件";
+            plan.DisplaySubtitle = "百度网盘 · " + resolved.FolderItems.Count + " 个文件";
+            plan.LogNote = "百度网盘：" + resolved.FolderItems.Count + " 个文件（已用转换卡转存到我的网盘）";
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var items = new List<BaiduFolderItem>();
+            foreach (BaiduFolderItem source in resolved.FolderItems)
+            {
+                var item = new BaiduFolderItem();
+                item.Name = source.Name;
+                item.RemotePath = source.RemotePath;
+                item.RelativePath = source.RelativePath;
+                item.Size = source.Size;
+                string relative = SafeBaiduRelativePath(source.RelativePath);
+                if (relative.Length == 0) relative = SafeBaiduFileName(source.Name, "file");
+                string output = Path.Combine(folder, relative.Replace('/', Path.DirectorySeparatorChar));
                 item.OutputPath = UniqueLocalOutputPath(output, used);
                 items.Add(item);
             }

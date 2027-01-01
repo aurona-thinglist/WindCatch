@@ -7,8 +7,8 @@ using System.Windows;
 [assembly: AssemblyProduct("捕风 WindCatch")]
 [assembly: AssemblyDescription("捕风 WindCatch 安装程序")]
 [assembly: AssemblyCompany("极光")]
-[assembly: AssemblyVersion("1.6.5.0")]
-[assembly: AssemblyFileVersion("1.6.5.0")]
+[assembly: AssemblyVersion("1.6.6.0")]
+[assembly: AssemblyFileVersion("1.6.6.0")]
 
 namespace WindCatchSetup
 {
