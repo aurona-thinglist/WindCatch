@@ -1,0 +1,15 @@
+# Build outputs and local packaging
+windcatch-gui/WindCatch.exe
+windcatch-gui/bin/
+windcatch-gui/obj/
+windcatch-core/target/
+dist/
+*.zip
+*.pdb
+*.user
+
+# IDE / OS
+.vs/
+*.suo
+.DS_Store
+Thumbs.db

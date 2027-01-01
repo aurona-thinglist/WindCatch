@@ -1,0 +1,7 @@
+[package]
+name = "windcatch-core"
+version = "0.1.0"
+edition = "2021"
+description = "CLI downloader for direct media URLs and HLS playlists"
+
+[dependencies]
