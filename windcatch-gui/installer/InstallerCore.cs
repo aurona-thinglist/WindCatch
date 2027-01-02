@@ -42,7 +42,7 @@ namespace WindCatchSetup
     public static class SetupCore
     {
         public const string DisplayName = "捕风 WindCatch";
-        public const string Version = "1.6.6";
+        public const string Version = "1.7.5";
         public const string Publisher = "极光";
         public const string AppExeName = "WindCatch.exe";
         public const string CoreExeName = "WindCatch-core.exe";

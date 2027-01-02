@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -19,6 +20,8 @@ namespace WindCatch
         public bool IsHls;
         public bool IsDirect;
         public bool IsWebpage;
+        public bool DirectYtDlp;
+        public string YtDlpArguments;
         public bool IsDouyin;
         public bool CustomCurl;
         public string CustomCurlArguments;
@@ -35,6 +38,8 @@ namespace WindCatch
         public bool IsImagePost;
         public int ImageCount;
         public string[] ImageOutputPaths;
+        public string[] LiveVideoOutputPaths;
+        public int LiveVideoCount;
         public string DisplayTitle;
         public string DisplaySubtitle;
         public int MaxAttempts;
@@ -338,6 +343,11 @@ namespace WindCatch
                 psi.Arguments = args;
                 if (!string.IsNullOrEmpty(plan.CustomCurlStdin)) psi.RedirectStandardInput = true;
             }
+            else if (plan.DirectYtDlp)
+            {
+                psi.FileName = Engine.ToolPath("yt-dlp.exe");
+                psi.Arguments = plan.YtDlpArguments;
+            }
             else
             {
                 psi.FileName = Engine.CorePath;
@@ -406,6 +416,105 @@ namespace WindCatch
                 + " --curl " + Engine.Quote(Engine.ToolPath("curl.exe"))
                 + " --ffmpeg " + Engine.Quote(Engine.ToolPath("ffmpeg.exe"))
                 + " --yt-dlp " + Engine.Quote(Engine.ToolPath("yt-dlp.exe"));
+        }
+
+        public static bool IsBilibiliUrl(string url)
+        {
+            try
+            {
+                Uri uri;
+                if (!Uri.TryCreate((url ?? "").Trim(), UriKind.Absolute, out uri)) return false;
+                string host = uri.Host.ToLowerInvariant();
+                return host == "bilibili.com" || host.EndsWith(".bilibili.com")
+                    || host == "b23.tv" || host == "bili2233.cn";
+            }
+            catch { return false; }
+        }
+
+        public static string ResolveBilibiliShortLink(string url)
+        {
+            try
+            {
+                string current = (url ?? "").Trim();
+                for (int i = 0; i < 8; i++)
+                {
+                    string canonical = CanonicalBilibiliUrl(current);
+                    if (!string.IsNullOrEmpty(canonical)) return canonical;
+                    if (!IsBilibiliUrl(current)) return current;
+                    using (var handler = new HttpClientHandler())
+                    {
+                        handler.AllowAutoRedirect = false;
+                        using (var client = new HttpClient(handler))
+                        {
+                            client.Timeout = TimeSpan.FromSeconds(20);
+                            using (var request = new HttpRequestMessage(HttpMethod.Get, current))
+                            {
+                                request.Headers.TryAddWithoutValidation("User-Agent",
+                                    "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36");
+                                using (var response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).Result)
+                                {
+                                    int code = (int)response.StatusCode;
+                                    Uri location = response.Headers.Location;
+                                    if (code >= 300 && code < 400 && location != null)
+                                    {
+                                        current = location.IsAbsoluteUri ? location.ToString() : new Uri(new Uri(current), location).ToString();
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
+                string fallbackCanonical = CanonicalBilibiliUrl(current);
+                return string.IsNullOrEmpty(fallbackCanonical) ? current : fallbackCanonical;
+            }
+            catch { return url; }
+        }
+
+        private static string CanonicalBilibiliUrl(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return null;
+            Match match = Regex.Match(url, @"(?i)(?:/video/|/video/)?(BV[0-9A-Za-z]{10})");
+            if (match.Success) return "https://www.bilibili.com/video/" + match.Groups[1].Value;
+            return null;
+        }
+
+        public static void ConfigureBilibiliDirect(DownloadPlan plan, string cookie)
+        {
+            if (plan == null) throw new ArgumentNullException("plan");
+            if (string.IsNullOrEmpty(cookie)) return;
+            string cookieFile = WriteBilibiliCookieFile(cookie);
+            plan.DirectYtDlp = true;
+            plan.YtDlpArguments =
+                "--no-playlist --no-overwrites --newline --format " + Engine.Quote("bestvideo+bestaudio/best")
+                + " --ffmpeg-location " + Engine.Quote(Engine.ToolPath("ffmpeg.exe"))
+                + " --cookies " + Engine.Quote(cookieFile)
+                + " --output " + Engine.Quote(plan.OutputPath)
+                + " -- " + Engine.Quote(plan.Url);
+        }
+
+        private static string WriteBilibiliCookieFile(string cookie)
+        {
+            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WindCatch");
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, "bilibili.cookies.txt");
+            var sb = new StringBuilder();
+            sb.AppendLine("# Netscape HTTP Cookie File");
+            foreach (string part in cookie.Split(';'))
+            {
+                string piece = part.Trim();
+                if (piece.Length == 0) continue;
+                int eq = piece.IndexOf('=');
+                if (eq <= 0) continue;
+                string name = piece.Substring(0, eq).Trim();
+                string value = piece.Substring(eq + 1).Trim();
+                if (name.Length == 0) continue;
+                sb.Append(".bilibili.com\tTRUE\t/\tTRUE\t2147483647\t")
+                    .Append(name).Append('\t').Append(value).Append('\n');
+            }
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+            return path;
         }
 
         private void HandleLine(string line)
@@ -732,6 +841,20 @@ namespace WindCatch
                                 break;
                             }
                         }
+                        if (ok && plan.LiveVideoOutputPaths != null && plan.LiveVideoOutputPaths.Length > 0)
+                        {
+                            foreach (string livePath in plan.LiveVideoOutputPaths)
+                            {
+                                long liveLength = 0;
+                                try { if (File.Exists(livePath)) liveLength = new FileInfo(livePath).Length; } catch { }
+                                if (liveLength <= 0)
+                                {
+                                    ok = false;
+                                    error = "有实况视频没有下载完整（可能被接口临时限流）。";
+                                    break;
+                                }
+                            }
+                        }
                     }
                     else
                     {
@@ -788,6 +911,13 @@ namespace WindCatch
                 foreach (string path in plan.ImageOutputPaths)
                 {
                     try { if (!string.IsNullOrEmpty(path) && File.Exists(path)) File.Delete(path); } catch { }
+                }
+                if (plan.LiveVideoOutputPaths != null)
+                {
+                    foreach (string path in plan.LiveVideoOutputPaths)
+                    {
+                        try { if (!string.IsNullOrEmpty(path) && File.Exists(path)) File.Delete(path); } catch { }
+                    }
                 }
                 return;
             }

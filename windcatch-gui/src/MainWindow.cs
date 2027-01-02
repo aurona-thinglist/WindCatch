@@ -37,7 +37,7 @@ namespace WindCatch
         private readonly SolidColorBrush ErrorBrush;
         private bool darkMode;
 
-        private const string AppVersion = "1.6.6";
+        private const string AppVersion = "1.7.5";
         private static readonly Regex SpeedRegex = new Regex(@"(?i)(\d+(?:\.\d+)?)\s*(TiB|TB|GiB|GB|MiB|MB|KiB|KB|B|T|G|M|K)\s*/\s*s", RegexOptions.Compiled);
 
         [DllImport("dwmapi.dll")]
@@ -129,6 +129,7 @@ namespace WindCatch
         private TextBox folderBox;
         private string customDefaultFolder;
         private bool autoOpenAfterDownload;
+        private string bilibiliCookie;
         private string baiduCard;
         private string baiduBduss;
         private string baiduStoken;
@@ -289,7 +290,7 @@ namespace WindCatch
             brandRow.Children.Add(new TextBlock { Text = "捕风", FontSize = 28, FontWeight = FontWeights.SemiBold, Foreground = TextBrush });
             brandRow.Children.Add(new TextBlock { Text = "WindCatch", FontSize = 13, Foreground = MutedBrush, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(9, 0, 0, 5) });
             header.Children.Add(brandRow);
-            header.Children.Add(new TextBlock { Text = "粘贴链接或分享文字，自动识别下载。", FontSize = 13, Foreground = MutedBrush, Margin = new Thickness(0, 4, 0, 0) });
+            header.Children.Add(new TextBlock { Text = "追风撷影，捕风入匣", FontSize = 13, Foreground = MutedBrush, Margin = new Thickness(0, 4, 0, 0) });
             header.MouseLeftButtonDown += OnTitleBarMouseDown;
             Grid.SetRow(header, 1);
             root.Children.Add(header);
@@ -350,6 +351,7 @@ namespace WindCatch
             baiduCard = Engine.NormalizeBaiduCard(LoadSetting("baiducard"));
             baiduBduss = UnprotectSecret(LoadSetting("bduss"));
             baiduStoken = UnprotectSecret(LoadSetting("stoken"));
+            bilibiliCookie = UnprotectSecret(LoadSetting("bilibilicookie"));
             baiduConverterBase = Engine.NormalizeBaiduConverterBase(LoadSetting("baiduserver"));
             baiduDeleteAfterDownload = LoadBaiduDeleteAfterSetting();
 
@@ -428,10 +430,13 @@ namespace WindCatch
             Grid.SetColumn(downloadCountText, 1);
             bottom.Children.Add(downloadCountText);
             var rightBar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var leftBar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
             Button logButton = MakeFlatButton("日志");
             AutomationProperties.SetAutomationId(logButton, "LogToggleButton");
             logButton.Click += delegate { ToggleLog(); };
-            rightBar.Children.Add(logButton);
+            leftBar.Children.Add(logButton);
+            Grid.SetColumn(leftBar, 0);
+            bottom.Children.Add(leftBar);
             openButton = MakeFlatButton("打开文件夹");
             openButton.IsEnabled = false;
             AutomationProperties.SetAutomationId(openButton, "OpenFolderButton");
@@ -768,8 +773,10 @@ namespace WindCatch
             var title = new TextBlock { Text = "设置", FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = TextBrush, Margin = new Thickness(0, 0, 0, 16) };
             sidebarPanel.Children.Add(title);
             Button generalNav = MakeSettingsNavButton("通用", "SettingsNavGeneral", "通用");
+            Button bilibiliNav = MakeSettingsNavButton("哔哩哔哩", "SettingsNavBilibili", "哔哩哔哩");
             Button baiduNav = MakeSettingsNavButton("百度网盘", "SettingsNavBaidu", "百度网盘");
             sidebarPanel.Children.Add(generalNav);
+            sidebarPanel.Children.Add(bilibiliNav);
             sidebarPanel.Children.Add(baiduNav);
             sidebar.Child = sidebarPanel;
             Grid.SetColumn(sidebar, 0);
@@ -817,6 +824,53 @@ namespace WindCatch
             autoOpenBox.IsChecked = autoOpenAfterDownload;
             autoOpenBox.Margin = new Thickness(0, 16, 0, 0);
             generalPanel.Children.Add(autoOpenBox);
+
+            var bilibiliPanel = new StackPanel();
+            bilibiliPanel.Visibility = Visibility.Collapsed;
+            Grid.SetRow(bilibiliPanel, 1);
+            content.Children.Add(bilibiliPanel);
+
+            TextBox biliBox = null;
+            Button biliQrButton = MakeButton("扫码登录哔哩哔哩", NeutralButtonBase, NeutralButtonHover, NeutralButtonPress);
+            biliQrButton.FontSize = 13;
+            AutomationProperties.SetAutomationId(biliQrButton, "BilibiliLoginButton");
+            biliQrButton.Click += delegate
+            {
+                string cookie = ShowBilibiliLoginDialog(dialog);
+                if (!string.IsNullOrEmpty(cookie))
+                {
+                    biliBox.Text = cookie;
+                    biliBox.ToolTip = "B 站扫码登录成功，点「保存」生效。";
+                }
+            };
+            bilibiliPanel.Children.Add(biliQrButton);
+            var biliQrHint = new TextBlock
+            {
+                Text = "用手机上的哔哩哔哩 App 扫一扫，手机确认即可登录。B 站 1080P 需要登录，4K/1080P 高码率需要会员；不登录最高 480P。",
+                FontSize = 11,
+                Foreground = MutedBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            bilibiliPanel.Children.Add(biliQrHint);
+
+            var biliLabel = new TextBlock { Text = "Bilibili Cookie（扫码后自动填入，也可手动粘贴）", FontSize = 12, Foreground = MutedBrush, Margin = new Thickness(0, 18, 0, 6) };
+            bilibiliPanel.Children.Add(biliLabel);
+            Border biliFrame;
+            biliFrame = MakeField(false, out biliBox);
+            biliBox.FontSize = 12;
+            biliBox.Text = bilibiliCookie ?? "";
+            biliBox.ToolTip = "扫码后会填入 Cookie；也可以从浏览器复制 SESSDATA=...; bili_jct=...; DedeUserID=... 整段粘贴。";
+            bilibiliPanel.Children.Add(biliFrame);
+            var biliHint = new TextBlock
+            {
+                Text = "Cookie 只在本机交给 yt-dlp 使用；扫码成功后仍要点设置窗的「保存」。",
+                FontSize = 11,
+                Foreground = MutedBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 6, 0, 0)
+            };
+            bilibiliPanel.Children.Add(biliHint);
 
             var baiduPanel = new StackPanel();
             baiduPanel.Visibility = Visibility.Collapsed;
@@ -975,17 +1029,23 @@ namespace WindCatch
             Action<string> showPage = delegate(string page)
             {
                 bool general = page == "general";
+                bool bili = page == "bilibili";
                 generalPanel.Visibility = general ? Visibility.Visible : Visibility.Collapsed;
-                baiduPanel.Visibility = general ? Visibility.Collapsed : Visibility.Visible;
-                pageTitle.Text = general ? "通用" : "百度网盘";
+                bilibiliPanel.Visibility = bili ? Visibility.Visible : Visibility.Collapsed;
+                baiduPanel.Visibility = (!general && !bili) ? Visibility.Visible : Visibility.Collapsed;
+                pageTitle.Text = general ? "通用" : (bili ? "哔哩哔哩" : "百度网盘");
                 generalNav.Background = general ? selectedNavBg : Brushes.Transparent;
                 generalNav.Foreground = general ? SuccessBrush : TextBrush;
                 generalNav.FontWeight = general ? FontWeights.SemiBold : FontWeights.Normal;
-                baiduNav.Background = general ? Brushes.Transparent : selectedNavBg;
-                baiduNav.Foreground = general ? TextBrush : SuccessBrush;
-                baiduNav.FontWeight = general ? FontWeights.Normal : FontWeights.SemiBold;
+                bilibiliNav.Background = bili ? selectedNavBg : Brushes.Transparent;
+                bilibiliNav.Foreground = bili ? SuccessBrush : TextBrush;
+                bilibiliNav.FontWeight = bili ? FontWeights.SemiBold : FontWeights.Normal;
+                baiduNav.Background = (!general && !bili) ? selectedNavBg : Brushes.Transparent;
+                baiduNav.Foreground = (!general && !bili) ? SuccessBrush : TextBrush;
+                baiduNav.FontWeight = (!general && !bili) ? FontWeights.SemiBold : FontWeights.Normal;
             };
             generalNav.Click += delegate { showPage("general"); };
+            bilibiliNav.Click += delegate { showPage("bilibili"); };
             baiduNav.Click += delegate { showPage("baidu"); };
             showPage("general");
             refreshBaiduLoginUi();
@@ -1046,6 +1106,13 @@ namespace WindCatch
                     MessageBox.Show(dialog, "百度登录 Cookie 需要同时包含 BDUSS 和 STOKEN。可以粘贴整段 Cookie，或 \"BDUSS=...; STOKEN=...\" 这样的内容。", "设置", MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
+                string biliText = (biliBox.Text ?? "").Trim();
+                if (biliText.Length > 0 && biliText.IndexOf("SESSDATA=", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    MessageBox.Show(dialog, "Bilibili Cookie 至少需要包含 SESSDATA=...。可以留空；留空时最高只能下 480P。", "设置", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                bilibiliCookie = biliText;
                 autoOpenAfterDownload = autoOpenBox.IsChecked == true;
                 baiduDeleteAfterDownload = deleteAfterBox.IsChecked == true;
                 baiduCard = newCard;
@@ -1125,7 +1192,7 @@ namespace WindCatch
             panel.Children.Add(new TextBlock { Text = "版本 " + AppVersion + " · Windows 视频下载器", FontSize = 13, Foreground = MutedBrush, Margin = new Thickness(0, 4, 0, 0), TextAlignment = TextAlignment.Center });
             string[] lines =
             {
-                "直链媒体 → curl　·　HLS 流 → FFmpeg　·　网页站点 → yt-dlp　·　抖音视频/图文 → 分享页解析",
+                "直链媒体 → curl　·　HLS 流 → FFmpeg　·　网页站点 → yt-dlp　·　抖音/小红书视频图文 → 专用解析",
                 "百度网盘 → 转换卡转存到我的网盘 → 用 BDUSS/STOKEN 从我的网盘下载（支持文件夹队列）",
                 "内核：WindCatch Core 0.1.0（Rust）　·　界面：WPF / .NET Framework 4.8",
                 "内置工具：curl 8.8.0　·　FFmpeg 9.1 essentials　·　yt-dlp 2026.12.12",
@@ -1294,7 +1361,7 @@ namespace WindCatch
             return card;
         }
 
-        private DownloadTask AddTask(string rawText, string url, string folder, bool isBaidu, bool isDouyin)
+        private DownloadTask AddTask(string rawText, string url, string folder, bool isBaidu, bool isDouyin, bool isXiaohongshu)
         {
             if (activeTasks.Count == 0) logBox.Clear();
             var task = new DownloadTask();
@@ -1313,6 +1380,11 @@ namespace WindCatch
             {
                 task.Title = "抖音";
                 task.LogName = "抖音";
+            }
+            else if (isXiaohongshu)
+            {
+                task.Title = "小红书";
+                task.LogName = "小红书";
             }
             else
             {
@@ -1471,16 +1543,22 @@ namespace WindCatch
             }
             folderBox.Text = folder;
             bool isDouyin = Engine.IsDouyinUrl(url);
-            if (isDouyin && !File.Exists(Engine.ToolPath("curl.exe")))
+            bool isXiaohongshu = Engine.IsXiaohongshuUrl(url);
+            if ((isDouyin || isXiaohongshu) && !File.Exists(Engine.ToolPath("curl.exe")))
             {
                 MessageBox.Show(this, "缺少内置工具：" + Engine.ToolPath("curl.exe"), "捕风", MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
 
-            DownloadTask task = AddTask(raw, url, folder, isBaidu, isDouyin);
+            DownloadTask task = AddTask(raw, url, folder, isBaidu, isDouyin, isXiaohongshu);
             if (isBaidu)
             {
                 StartBaiduDownload(task);
+                return;
+            }
+            if (isXiaohongshu)
+            {
+                StartXiaohongshuTask(task);
                 return;
             }
             if (isDouyin)
@@ -1489,11 +1567,73 @@ namespace WindCatch
                 return;
             }
 
+            if (DownloadRunner.IsBilibiliUrl(url))
+            {
+                string biliResolved = DownloadRunner.ResolveBilibiliShortLink(url);
+                if (!string.IsNullOrEmpty(biliResolved)) url = biliResolved;
+            }
             DownloadPlan plan;
             try { plan = Engine.CreatePlan(url, folder); }
             catch (Exception ex)
             {
                 FinishTask(task, "下载失败", null, ex.Message, false, false, "下载失败：");
+                return;
+            }
+            if (DownloadRunner.IsBilibiliUrl(url) && !string.IsNullOrEmpty(bilibiliCookie))
+            {
+                try { DownloadRunner.ConfigureBilibiliDirect(plan, bilibiliCookie); }
+                catch (Exception ex)
+                {
+                    FinishTask(task, "下载失败", null, "Bilibili Cookie 配置失败：" + ex.Message, false, false, "下载失败：");
+                    return;
+                }
+            }
+            LaunchTask(task, plan);
+        }
+
+        private void StartXiaohongshuTask(DownloadTask task)
+        {
+            task.Stage = TaskStage.Resolving;
+            task.ResolveCancelled = false;
+            task.Progress.SetIndeterminate();
+            task.StatusText.Text = "正在解析小红书作品…";
+            task.StatusText.Foreground = MutedBrush;
+            AppendTaskLog(task, "链接：" + task.SourceUrl);
+            AppendTaskLog(task, "正在解析小红书分享页…");
+            string capturedUrl = task.SourceUrl;
+            Task.Factory.StartNew(delegate
+            {
+                XiaohongshuResult result;
+                try { result = Engine.ResolveXiaohongshu(capturedUrl); }
+                catch (Exception ex)
+                {
+                    result = new XiaohongshuResult();
+                    result.Error = ex.Message;
+                }
+                Action done = delegate { OnXiaohongshuResolved(task, result); };
+                try { Dispatcher.BeginInvoke(done); } catch { }
+            });
+        }
+
+        private void OnXiaohongshuResolved(DownloadTask task, XiaohongshuResult result)
+        {
+            if (!activeTasks.Contains(task)) return;
+            if (task.ResolveCancelled)
+            {
+                FinishTask(task, "已取消", null, null, false, true, null);
+                return;
+            }
+            if (result == null || !string.IsNullOrEmpty(result.Error))
+            {
+                string message = result != null && !string.IsNullOrEmpty(result.Error) ? result.Error : "小红书解析失败。";
+                FinishTask(task, "解析失败", null, message, false, false, "小红书链接解析失败：");
+                return;
+            }
+            DownloadPlan plan;
+            try { plan = Engine.CreateXiaohongshuPlan(task.SourceUrl, task.Folder, result); }
+            catch (Exception ex)
+            {
+                FinishTask(task, "解析失败", null, ex.Message, false, false, "小红书链接解析失败：");
                 return;
             }
             LaunchTask(task, plan);
@@ -1664,6 +1804,10 @@ namespace WindCatch
                 else if (plan.IsImagePost && plan.ImageOutputPaths != null)
                 {
                     foreach (string imageOutput in plan.ImageOutputPaths) Engine.ReserveOutputPath(imageOutput);
+                    if (plan.LiveVideoOutputPaths != null)
+                    {
+                        foreach (string liveOutput in plan.LiveVideoOutputPaths) Engine.ReserveOutputPath(liveOutput);
+                    }
                 }
                 else
                 {
@@ -1708,7 +1852,8 @@ namespace WindCatch
             if (!string.IsNullOrEmpty(plan.LogNote)) AppendTaskLog(task, plan.LogNote);
             if (plan.IsImagePost)
             {
-                AppendTaskLog(task, "保存到：" + plan.Folder + "（" + plan.ImageCount + " 张图片）");
+                AppendTaskLog(task, "保存到：" + plan.Folder + "（" + plan.ImageCount + " 张图片"
+                    + (plan.LiveVideoCount > 0 ? "，" + plan.LiveVideoCount + " 个实况" : "") + "）");
             }
             else if (plan.IsBaiduFolder)
             {
@@ -1774,6 +1919,10 @@ namespace WindCatch
                 else if (task.Plan.IsImagePost && task.Plan.ImageOutputPaths != null)
                 {
                     foreach (string imageOutput in task.Plan.ImageOutputPaths) Engine.ReleaseOutputPath(imageOutput);
+                    if (task.Plan.LiveVideoOutputPaths != null)
+                    {
+                        foreach (string liveOutput in task.Plan.LiveVideoOutputPaths) Engine.ReleaseOutputPath(liveOutput);
+                    }
                 }
                 else
                 {
@@ -1825,12 +1974,23 @@ namespace WindCatch
                             try { if (File.Exists(imagePath)) totalSize += new FileInfo(imagePath).Length; } catch { }
                         }
                     }
-                    task.Subtitle = "抖音图文 · " + task.Plan.ImageCount + " 张" + (totalSize > 0 ? " · " + FormatSize(totalSize) : "");
+                    if (task.Plan.LiveVideoOutputPaths != null)
+                    {
+                        foreach (string livePath in task.Plan.LiveVideoOutputPaths)
+                        {
+                            try { if (File.Exists(livePath)) totalSize += new FileInfo(livePath).Length; } catch { }
+                        }
+                    }
+                    task.Subtitle = (string.IsNullOrEmpty(task.Plan.DisplaySubtitle)
+                        ? "图文 · " + task.Plan.ImageCount + " 张" : task.Plan.DisplaySubtitle)
+                        + (totalSize > 0 ? " · " + FormatSize(totalSize) : "");
                     if (task.SubtitleText != null) task.SubtitleText.Text = task.Subtitle;
                     if (task.TitleText != null) task.TitleText.Text = task.Title;
                     task.StatusText.Text = "下载完成";
                     task.StatusText.Foreground = SuccessBrush;
-                    AppendTaskLog(task, "下载完成：共 " + task.Plan.ImageCount + " 张图片，保存在 " + task.Plan.Folder);
+                    AppendTaskLog(task, "下载完成：" + (string.IsNullOrEmpty(task.Plan.DisplaySubtitle)
+                        ? "共 " + task.Plan.ImageCount + " 张图片"
+                        : task.Plan.DisplaySubtitle) + "，保存在 " + task.Plan.Folder);
                 }
                 else
                 {
@@ -2342,6 +2502,7 @@ namespace WindCatch
                 string path = SettingsFile();
                 if (string.IsNullOrEmpty(customDefaultFolder) && !autoOpenAfterDownload && !baiduDeleteAfterDownload && !darkMode
                     && !Engine.HasBaiduConverterBase(baiduConverterBase)
+                    && string.IsNullOrEmpty(bilibiliCookie)
                     && string.IsNullOrEmpty(baiduCard) && string.IsNullOrEmpty(baiduBduss) && string.IsNullOrEmpty(baiduStoken))
                 {
                     if (File.Exists(path)) File.Delete(path);
@@ -2353,6 +2514,7 @@ namespace WindCatch
                 lines.Add("autoopen=" + (autoOpenAfterDownload ? "true" : "false"));
                 lines.Add("baidudeleteafter=" + (baiduDeleteAfterDownload ? "true" : "false"));
                 if (darkMode) lines.Add("theme=dark");
+                if (!string.IsNullOrEmpty(bilibiliCookie)) lines.Add("bilibilicookie=" + ProtectSecret(bilibiliCookie));
                 if (Engine.HasBaiduConverterBase(baiduConverterBase)) lines.Add("baiduserver=" + baiduConverterBase);
                 if (!string.IsNullOrEmpty(baiduCard)) lines.Add("baiducard=" + baiduCard);
                 if (!string.IsNullOrEmpty(baiduBduss)) lines.Add("bduss=" + ProtectSecret(baiduBduss));

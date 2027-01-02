@@ -26,9 +26,11 @@ $cscArgs = @(
     ('/r:' + (Join-Path $fx 'System.Web.Extensions.dll')),
     ('/r:' + (Join-Path $fx 'System.Windows.Forms.dll')),
     ('/r:' + (Join-Path $fx 'System.Drawing.dll')),
-    ('/r:' + (Join-Path $fx 'System.Security.dll'))
+    ('/r:' + (Join-Path $fx 'System.Security.dll')),
+    ('/r:' + (Join-Path $here 'libs\QRCoder.dll'))
 ) + $sources
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw ('csc failed with exit code ' + $LASTEXITCODE) }
 Copy-Item (Join-Path $staging 'WindCatch.exe') (Join-Path $here 'WindCatch.exe') -Force
+Copy-Item (Join-Path $here 'libs\QRCoder.dll') (Join-Path $here 'QRCoder.dll') -Force
 Write-Host ('Built ' + (Join-Path $here 'WindCatch.exe'))

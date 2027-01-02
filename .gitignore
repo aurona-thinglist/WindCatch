@@ -13,3 +13,11 @@ dist/
 *.suo
 .DS_Store
 Thumbs.db
+
+# Android build outputs / local signing
+windcatch-android/dist/
+windcatch-android/keystore/
+*.apk
+
+# Runtime copy of the QR dependency (source copy lives in windcatch-gui/libs)
+windcatch-gui/QRCoder.dll
